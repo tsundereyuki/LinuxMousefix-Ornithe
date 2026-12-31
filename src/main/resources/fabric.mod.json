@@ -1,0 +1,17 @@
+{
+	"schemaVersion": 1,
+	"id": "linux-mouse-fix",
+	"version": "${version}",
+	"name": "Linux Mouse Fix",
+	"description": "Puts the mouse cursor at the center of the window when a GUI opens, as intended.",
+	"authors": [],
+	"license": "CC0-1.0",
+	"environment": "client",
+	"mixins": [
+		"linux-mouse-fix.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.14.0",
+		"minecraft": "1.8.9"
+	}
+}

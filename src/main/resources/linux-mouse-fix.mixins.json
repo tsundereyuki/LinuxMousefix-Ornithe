@@ -1,0 +1,13 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "linuxmousefix.mixin",
+	"compatibilityLevel": "JAVA_8",
+	"client": [
+		"DisplayMixin",
+		"MouseMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}
