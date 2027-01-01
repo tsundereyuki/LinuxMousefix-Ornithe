@@ -10,8 +10,11 @@ The same jar works on both [Ornithe](https://ornithemc.net) and
 ## Why it happens
 
 To open a GUI, the game centers the cursor and then releases it. LWJGL moves the cursor while it is
-still grabbed, and that move can get lost. This mod centers the cursor again after it is released
-and uses the first mouse movement to check that it worked.
+still grabbed, and that move can get lost. This mod centers the cursor again after it is released.
+
+With replacement mouse backends such as Pylon, that move can get lost too, especially on compositors
+without pointer-warp support such as Niri 26.04. There, the mod repeats the move until the first
+mouse movement shows that the cursor really is at the center.
 
 ## Building
 

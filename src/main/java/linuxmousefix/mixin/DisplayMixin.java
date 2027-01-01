@@ -9,8 +9,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = Display.class, remap = false)
 public abstract class DisplayMixin {
-	@Inject(method = "update()V", at = @At("RETURN"))
-	private static void linuxmousefix$afterFrame(CallbackInfo ci) {
+	// Before the frame is submitted, not after: Wayland compositors without pointer-warp support only
+	// move the cursor if the surface has no earlier frame still waiting for the GPU.
+	@Inject(method = "update()V", at = @At("HEAD"))
+	private static void linuxmousefix$beforeFrame(CallbackInfo ci) {
 		CursorCentering.onFrame();
 	}
 }

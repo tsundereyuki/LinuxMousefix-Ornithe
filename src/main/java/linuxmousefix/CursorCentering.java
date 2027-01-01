@@ -1,5 +1,7 @@
 package linuxmousefix;
 
+import java.lang.reflect.Field;
+
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.Display;
 
@@ -8,69 +10,118 @@ import org.lwjgl.opengl.Display;
  * the cursor while it is still grabbed, and on Linux that move can get lost, leaving the cursor
  * where it was before it was grabbed.
  *
- * <p>A move made right after the release can get lost too, and LWJGL reports the requested position
- * either way. So the move is repeated for a few frames, and the first real mouse movement, which
- * reveals where the cursor actually is, is used to check that it worked.
+ * <p>A move made after the release can get lost too, depending on when the compositor handles it,
+ * and LWJGL reports the requested position either way. So the move is repeated for a short while,
+ * until the first mouse movement reveals where the cursor actually is. If it is not near the center,
+ * the cursor is moved again.
  */
 public final class CursorCentering {
-	private static final int REPEAT_FRAMES = 2;
+	private static final long OPEN_REPEAT_NANOS = 150_000_000L;
+	private static final long CORRECTION_REPEAT_NANOS = 50_000_000L;
+	private static final long REPEAT_INTERVAL_NANOS = 15_000_000L;
 	private static final int MAX_CORRECTIONS = 5;
 
 	private static int grabX;
 	private static int grabY;
-	private static int repeatsLeft;
+	/** Whether the cursor was asked to move, but is not known to have done so. */
+	private static boolean unverified;
 	private static int correctionsLeft;
+	private static long repeatUntil;
+	private static long lastMove;
+	private static Boolean stockLwjgl;
 
 	private CursorCentering() {
 	}
 
 	public static void onGrab() {
-		grabX = Mouse.getX();
-		grabY = Mouse.getY();
-		repeatsLeft = 0;
-		correctionsLeft = 0;
+		// If the last move was never verified, the reported position can't be trusted. This happens
+		// when a server closes a GUI and opens another one right away.
+		if (!unverified) {
+			grabX = Mouse.getX();
+			grabY = Mouse.getY();
+		}
 	}
 
 	public static void onRelease() {
-		if (center()) {
-			repeatsLeft = REPEAT_FRAMES;
+		// Without the focus check, alt-tabbing out would pull the cursor back to the game.
+		if (Mouse.isCreated() && Display.isActive()) {
+			if (isStockLwjgl()) {
+				// It talks to X11, where moves are reliable and repeating them gets in the way of the
+				// user moving the mouse.
+				move(System.nanoTime());
+				return;
+			}
+			unverified = true;
 			correctionsLeft = MAX_CORRECTIONS;
+			center(OPEN_REPEAT_NANOS);
 		}
 	}
 
 	public static void onFrame() {
-		if (correctionsLeft == 0) {
+		if (!unverified || !Mouse.isCreated() || Mouse.isGrabbed()) {
+			return;
+		}
+		if (!Display.isActive()) {
+			unverified = false;
 			return;
 		}
 
 		int x = Mouse.getX();
 		int y = Mouse.getY();
-		int centerX = Display.getWidth() / 2;
-		int centerY = Display.getHeight() / 2;
+		// While the mouse has not been moved, the requested position is reported.
+		boolean moved = x != Display.getWidth() / 2 || y != Display.getHeight() / 2;
+		if (moved && !isMoveLost(x, y)) {
+			unverified = false;
+			return;
+		}
 
-		if (x == centerX && y == centerY) {
-			if (repeatsLeft > 0) {
-				repeatsLeft--;
-				center();
+		long now = System.nanoTime();
+		if (now - repeatUntil < 0) {
+			if (now - lastMove >= REPEAT_INTERVAL_NANOS) {
+				move(now);
 			}
-		} else if (distanceSq(x, y, grabX, grabY) < distanceSq(x, y, centerX, centerY)) {
-			// The cursor is still where it was grabbed, so the move got lost.
-			correctionsLeft--;
-			center();
-		} else {
-			// The user is moving the cursor away from the center.
-			correctionsLeft = 0;
+		} else if (moved) {
+			if (correctionsLeft > 0) {
+				correctionsLeft--;
+				center(CORRECTION_REPEAT_NANOS);
+			} else {
+				unverified = false;
+			}
 		}
 	}
 
-	private static boolean center() {
-		// Without the focus check, alt-tabbing out would pull the cursor back to the game.
-		if (!Mouse.isCreated() || !Display.isActive()) {
-			correctionsLeft = 0;
-			return false;
+	/** Whether LWJGL 2's own Linux backend is in use, rather than a replacement such as Pylon's. */
+	private static boolean isStockLwjgl() {
+		if (stockLwjgl == null) {
+			try {
+				Field implementation = Mouse.class.getDeclaredField("implementation");
+				implementation.setAccessible(true);
+				stockLwjgl = implementation.get(null).getClass().getName().equals("org.lwjgl.opengl.LinuxDisplay");
+			} catch (ReflectiveOperationException e) {
+				stockLwjgl = false;
+			}
 		}
+		return stockLwjgl;
+	}
+
+	private static boolean isMoveLost(int x, int y) {
+		int centerX = Display.getWidth() / 2;
+		int centerY = Display.getHeight() / 2;
+		long fromCenter = distanceSq(x, y, centerX, centerY);
+		// This is the first movement since the cursor was centered, so it can't have gone far.
+		long limit = Display.getHeight() / 8;
+		return fromCenter > limit * limit || distanceSq(x, y, grabX, grabY) < fromCenter;
+	}
+
+	private static void center(long repeatNanos) {
+		long now = System.nanoTime();
+		repeatUntil = now + repeatNanos;
+		move(now);
+	}
+
+	private static void move(long now) {
+		lastMove = now;
 		Mouse.setCursorPosition(Display.getWidth() / 2, Display.getHeight() / 2);
-		return true;
 	}
 
 	private static long distanceSq(int x1, int y1, int x2, int y2) {
